@@ -72,33 +72,34 @@ docker compose up --build
 
 Compose menjalankan Redis, API, web, dan LiteLLM; tidak ada service maupun volume PostgreSQL lokal. API menerima Supabase URL dari `.env`. Supabase harus dapat dijangkau dari jaringan host/container. WSL/PostgreSQL lokal tidak diperlukan untuk database.
 
-## Deploy online: Vercel + Render
+## Deploy online: Vercel
 
-Konfigurasi ini menempatkan Next.js di Vercel dan NestJS di Render; Supabase tetap menjadi database cloud. **Konfigurasi bukan berarti aplikasi sudah live**: deployment memerlukan repository GitHub yang terhubung ke akun Vercel/Render dan environment variables production yang diisi melalui dashboard kedua provider. Jangan mengirim password, API key, atau token melalui chat.
+Frontend dan API dapat dijalankan sebagai dua project Vercel dari monorepo yang sama. Supabase tetap menjadi database cloud. LiteLLM harus di-host di layanan server terpisah dan API Vercel mengarahkannya melalui `LITELLM_BASE_URL`; LiteLLM tidak cocok dijalankan sebagai fungsi Vercel biasa.
 
-### 1. Deploy API di Render
+### 1. Deploy API NestJS
 
-1. Push monorepo ke repository GitHub privat, lalu buat **Blueprint** di Render dari repository tersebut. `render.yaml` mendefinisikan API NestJS dan health check `/api/health`.
-2. Isi environment yang diminta Render secara privat:
+1. Buat project Vercel baru dari repository GitHub privat.
+2. Atur **Root Directory** ke `apps/api` dan gunakan `apps/api/vercel.json`.
+3. Isi environment production API secara privat:
    - `DATABASE_URL`: Supabase Transaction Pooler (umumnya port `6543`, TLS, `pgbouncer=true`).
    - `DIRECT_URL`: Supabase Direct connection (umumnya port `5432`) untuk migration.
    - `WEB_URL`: origin website Vercel, misalnya `https://nexora.vercel.app` (tanpa path).
-   - `JWT_SECRET`: nilai acak kuat yang dibuat secara lokal.
-   - `LITELLM_BASE_URL`, `LITELLM_MASTER_KEY`, dan `LITELLM_SALT_KEY`: konfigurasi gateway LiteLLM production. LiteLLM harus di-host terpisah dan dapat dijangkau API; blueprint ini hanya membuat API, bukan gateway.
-   - `SMTP_HOST`, `SMTP_USER`, `SMTP_PASSWORD`, dan `SMTP_FROM`: siapkan layanan email sebelum membuka registrasi/reset password production.
-   - `GEMINI_API_KEY`, `GROQ_API_KEY`, dan `OPENROUTER_API_KEY` hanya jika provider tersebut memang akan digunakan.
-3. Tunggu service sehat dan catat origin API Render, misalnya `https://nexora-api.onrender.com`.
+   - `JWT_SECRET`: nilai acak kuat.
+   - `LITELLM_BASE_URL`: HTTPS URL gateway LiteLLM production.
+   - `LITELLM_MASTER_KEY`, `LITELLM_SALT_KEY`, dan kredensial provider.
+   - `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, dan `SMTP_FROM`.
+   - `NODE_ENV=production`.
+4. Deploy, lalu verifikasi `https://<api-project>.vercel.app/api/health` dan `/docs`.
 
-Blueprint menggunakan instance Render Free agar tidak memulai biaya berbayar, tetapi service dapat tidur saat tidak aktif dan memiliki cold start. Untuk layanan yang selalu siap, pilih paket Render berbayar secara sadar di dashboard.
+Migration database tetap dijalankan sebelum deploy dari lingkungan tepercaya menggunakan `DIRECT_URL`.
 
-### 2. Deploy Next.js di Vercel
+### 2. Deploy Next.js
 
-1. Import repository GitHub privat yang sama sebagai project Vercel. Atur **Root Directory** ke `apps/web`, gunakan framework Next.js dan Node.js 22, dan aktifkan opsi untuk menyertakan file di luar Root Directory agar workspace serta lockfile monorepo tersedia.
-2. Tambahkan environment variables:
-   - `API_URL`: origin API Render dari langkah sebelumnya, tanpa akhiran `/api`.
-   - `NEXT_PUBLIC_API_URL`: origin website Vercel yang akan dipakai, misalnya `https://nexora.vercel.app`.
-3. Deploy. Konfigurasi Next.js mem-proxy `/api/*` ke NestJS melalui server Vercel. Browser tetap memakai origin Vercel yang sama; ini mempertahankan cookie sesi `SameSite=Strict` tanpa mengirim cookie autentikasi ke domain API lintas situs. Swagger tetap dapat dibuka langsung pada URL API Render, misalnya `https://nexora-api.onrender.com/docs`. Jangan mengubah `NEXT_PUBLIC_API_URL` menjadi URL API Render.
-4. Jika memakai domain sendiri, gunakan origin domain itu sebagai `NEXT_PUBLIC_API_URL` dan `WEB_URL`, lalu redeploy kedua service. Untuk Preview deployments, sesuaikan origin `WEB_URL` API dengan preview yang diizinkan.
+1. Buat project Vercel kedua dari repository yang sama.
+2. Atur **Root Directory** ke `apps/web` dan gunakan `apps/web/vercel.json`.
+3. Isi `API_URL` dengan origin API Vercel, misalnya `https://nexora-api.vercel.app`, tanpa akhiran `/api`.
+4. Biasanya biarkan `NEXT_PUBLIC_API_URL` kosong. Browser memakai domain website dan Next.js mem-proxy `/api/*` ke API Vercel, sehingga cookie sesi tetap `SameSite=Strict`.
+5. Untuk domain sendiri, isi `WEB_URL` pada API dengan domain website dan redeploy API serta web.
 
 ### 3. Database dan smoke test
 
