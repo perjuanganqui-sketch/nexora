@@ -1,0 +1,332 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+
+enum UserStatus {
+  PENDING
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum TransactionStatus {
+  PENDING
+  PAID
+  FAILED
+  EXPIRED
+  CANCELLED
+  REFUNDED
+}
+
+model User {
+  id              String         @id @default(cuid())
+  username        String         @unique
+  email           String         @unique
+  passwordHash    String
+  status          UserStatus     @default(PENDING)
+  emailVerifiedAt DateTime?
+  termsAcceptedAt DateTime?
+  privacyAcceptedAt DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  deletedAt       DateTime?
+  sessions        UserSession[]
+  emailVerificationTokens EmailVerificationToken[]
+  passwordResetTokens PasswordResetToken[]
+  roles           UserRole[]
+  wallet          Wallet?
+  apiKeys         ApiKey[]
+  usageLogs       UsageLog[]
+  payments        PaymentTransaction[]
+  auditLogs       AuditLog[]     @relation("AuditActor")
+  createdModelPrices ModelPrice[] @relation("ModelPriceCreator")
+
+  @@index([status])
+  @@map("users")
+}
+
+model UserSession {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  revokedAt DateTime?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("user_sessions")
+}
+
+model EmailVerificationToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("email_verification_tokens")
+}
+
+model PasswordResetToken {
+  id        String   @id @default(cuid())
+  userId    String
+  tokenHash String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, expiresAt])
+  @@map("password_reset_tokens")
+}
+
+model Role {
+  id          String       @id @default(cuid())
+  name        String       @unique
+  description String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  permissions RolePermission[]
+  users       UserRole[]
+
+  @@map("roles")
+}
+
+model Permission {
+  id    String @id @default(cuid())
+  name  String @unique
+  roles RolePermission[]
+
+  @@map("permissions")
+}
+
+model RolePermission {
+  roleId       String
+  permissionId String
+  role         Role       @relation(fields: [roleId], references: [id], onDelete: Cascade)
+  permission   Permission @relation(fields: [permissionId], references: [id], onDelete: Cascade)
+
+  @@id([roleId, permissionId])
+  @@map("role_permissions")
+}
+
+model UserRole {
+  userId    String
+  roleId    String
+  createdAt DateTime @default(now())
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role      Role     @relation(fields: [roleId], references: [id], onDelete: Cascade)
+
+  @@id([userId, roleId])
+  @@map("user_roles")
+}
+
+model Provider {
+  id              String   @id @default(cuid())
+  name            String   @unique
+  slug            String   @unique
+  baseUrl         String?
+  credentialRef   String?
+  isActive        Boolean  @default(false)
+  lastVerifiedAt  DateTime?
+  commercialTermsReviewedAt DateTime?
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+  models          Model[]
+
+  @@index([isActive, lastVerifiedAt])
+  @@map("providers")
+}
+
+model Model {
+  id             String         @id @default(cuid())
+  providerId     String
+  name           String
+  modelId        String         @unique
+  providerModelId String?
+  gatewayModelId String?
+  description    String?
+  category       String?
+  capabilities   String[]       @default([])
+  contextWindow  Int?
+  isActive       Boolean        @default(false)
+  verifiedAt     DateTime?
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  provider       Provider       @relation(fields: [providerId], references: [id])
+  prices         ModelPrice[]
+  usageLogs      UsageLog[]
+
+  @@index([providerId, isActive])
+  @@map("models")
+}
+
+enum PricingMode {
+  PERCENTAGE
+  FIXED_MARKUP
+  CUSTOM
+}
+
+model ModelPrice {
+  id                      String   @id @default(cuid())
+  modelId                 String
+  inputPerMillion         Decimal  @db.Decimal(18, 8)
+  outputPerMillion        Decimal  @db.Decimal(18, 8)
+  providerInputPerMillion Decimal? @db.Decimal(18, 8)
+  providerOutputPerMillion Decimal? @db.Decimal(18, 8)
+  pricingMode             PricingMode @default(PERCENTAGE)
+  markupPercent           Decimal  @default(0) @db.Decimal(7, 4)
+  fixedMarkupInputPerMillion Decimal? @db.Decimal(18, 8)
+  fixedMarkupOutputPerMillion Decimal? @db.Decimal(18, 8)
+  minimumMarginPercent    Decimal  @default(0) @db.Decimal(7, 4)
+  cachePerMillion         Decimal? @db.Decimal(18, 8)
+  currency                String   @default("IDR")
+  effectiveAt             DateTime @default(now())
+  createdAt               DateTime @default(now())
+  model                   Model    @relation(fields: [modelId], references: [id], onDelete: Cascade)
+  createdById             String?
+  createdBy               User?    @relation("ModelPriceCreator", fields: [createdById], references: [id], onDelete: SetNull)
+
+  @@index([modelId, effectiveAt])
+  @@map("model_prices")
+}
+
+model Wallet {
+  id        String              @id @default(cuid())
+  userId    String              @unique
+  balance   Decimal             @default(0) @db.Decimal(18, 2)
+  createdAt DateTime            @default(now())
+  updatedAt DateTime            @updatedAt
+  user      User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  transactions WalletTransaction[]
+
+  @@map("wallets")
+}
+
+model WalletTransaction {
+  id           String   @id @default(cuid())
+  walletId     String
+  amount       Decimal  @db.Decimal(18, 2)
+  type         String
+  referenceId  String?
+  description  String?
+  createdAt    DateTime @default(now())
+  wallet       Wallet   @relation(fields: [walletId], references: [id], onDelete: Cascade)
+
+  @@index([walletId, createdAt])
+  @@map("wallet_transactions")
+}
+
+model Package {
+  id          String   @id @default(cuid())
+  name        String
+  priceIdr    Decimal  @db.Decimal(18, 2)
+  creditsIdr  Decimal  @db.Decimal(18, 2)
+  validityDays Int?
+  isActive    Boolean  @default(false)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  features    PackageFeature[]
+
+  @@map("packages")
+}
+
+model PackageFeature {
+  id        String  @id @default(cuid())
+  packageId String
+  name      String
+  value     String?
+  package   Package @relation(fields: [packageId], references: [id], onDelete: Cascade)
+
+  @@map("package_features")
+}
+
+model ApiKey {
+  id         String   @id @default(cuid())
+  userId     String
+  name       String
+  keyHash    String   @unique
+  prefix     String
+  revokedAt  DateTime?
+  expiresAt  DateTime?
+  dailyRequestLimit Int?
+  monthlyBudgetIdr Decimal? @db.Decimal(18, 2)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  usageLogs  UsageLog[]
+
+  @@index([userId, revokedAt])
+  @@map("api_keys")
+}
+
+model UsageLog {
+  id           String   @id @default(cuid())
+  userId       String
+  apiKeyId     String?
+  modelId      String
+  inputTokens  Int      @default(0)
+  outputTokens Int      @default(0)
+  costIdr      Decimal  @db.Decimal(18, 8)
+  requestCount Int      @default(1)
+  latencyMs    Int?
+  createdAt    DateTime @default(now())
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  apiKey       ApiKey?  @relation(fields: [apiKeyId], references: [id], onDelete: SetNull)
+  model        Model    @relation(fields: [modelId], references: [id])
+
+  @@index([userId, createdAt])
+  @@index([modelId, createdAt])
+  @@index([apiKeyId, createdAt])
+  @@map("usage_logs")
+}
+
+model PaymentTransaction {
+  id          String            @id @default(cuid())
+  userId      String
+  amountIdr   Decimal           @db.Decimal(18, 2)
+  provider    String
+  externalId  String?
+  status      TransactionStatus @default(PENDING)
+  paidAt      DateTime?
+  expiredAt   DateTime?
+  metadata    Json?
+  createdAt   DateTime          @default(now())
+  updatedAt   DateTime          @updatedAt
+  user        User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, status])
+  @@index([externalId])
+  @@map("payment_transactions")
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  actorId   String?
+  action    String
+  entity    String
+  entityId  String?
+  metadata  Json?
+  createdAt DateTime @default(now())
+  actor     User?    @relation("AuditActor", fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([entity, entityId])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
+
+model SystemSetting {
+  key       String   @id
+  value     Json
+  updatedAt DateTime @updatedAt
+
+  @@map("system_settings")
+}

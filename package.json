@@ -1,0 +1,22 @@
+{
+  "name": "nexora-ai-platform",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently -n web,api -c cyan,magenta \"npm run dev -w @nexora/web\" \"npm run start:dev -w @nexora/api\"",
+    "build": "npm run build -w @nexora/database && npm run build -w @nexora/api && npm run build -w @nexora/web",
+    "test": "npm run test -w @nexora/api",
+    "db:generate": "npm run generate -w @nexora/database",
+    "db:migrate": "npm run migrate -w @nexora/database",
+    "db:seed": "npm run seed -w @nexora/database"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
